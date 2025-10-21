@@ -8,12 +8,18 @@ const todayStr = () => new Date().toISOString().slice(0, 10);
 /* ========= メインコンポーネント ========= */
 export default function App() {
   const [user, setUser] = useState(null);
+
+  // 参加情報（localStorage 保持）
   const [clubCode, setClubCode] = useState(localStorage.getItem("clubrun/clubCode") || "");
   const [clubId, setClubId] = useState(localStorage.getItem("clubrun/clubId") || "");
   const [meName, setMeName] = useState(localStorage.getItem("clubrun/meName") || "");
   const [meId, setMeId] = useState(localStorage.getItem("clubrun/meId") || "");
+
+  // データ
   const [students, setStudents] = useState([]);
   const [records, setRecords] = useState([]);
+
+  // UI
   const [date, setDate] = useState(todayStr());
   const [step, setStep] = useState(1);
 
@@ -63,7 +69,7 @@ export default function App() {
       return;
     }
 
-    // クラブを取得 or 作成
+    // クラブ取得 or 作成
     let clubIdVal = "";
     const got = await supabase.from("clubs").select("id").eq("code", clubCode).maybeSingle();
     if (got.error && got.error.code !== "PGRST116") { alert(got.error.message); return; }
@@ -75,7 +81,7 @@ export default function App() {
       clubIdVal = created.data.id;
     }
 
-    // students に自分をUPSERT
+    // students に自分を UPSERT（club_id × user_id で一意）
     const up = await supabase
       .from("students")
       .upsert({ club_id: clubIdVal, name: meName }, { onConflict: "club_id,user_id" })
@@ -104,10 +110,10 @@ export default function App() {
     localStorage.removeItem("clubrun/meId");
   };
 
-  /* ====== 距離調整 ====== */
+  /* ====== 距離調整（自分だけ） ====== */
   const adjustKm = async (studentId, delta) => {
     if (!clubId || !user) return;
-    if (studentId !== meId) return;
+    if (studentId !== meId) return; // 念のためサーバ側RLSに加えてフロントでもガード
 
     const existing = records.find(r => r.student_id === studentId && r.d === date);
     const next = Math.max(0, Number(((existing?.km || 0) + delta).toFixed(3)));
@@ -138,43 +144,57 @@ export default function App() {
     [records, date]
   );
 
-  /* ====== 生徒別合計 km ====== */
+  /* ====== グラフ用データ：自分を左端に ====== */
   const barData = useMemo(() => {
-    return students.map((s) => {
+    const raw = students.map((s) => {
       const sum = records
         .filter((r) => r.student_id === s.id)
         .reduce((a, r) => a + Number(r.km || 0), 0);
-      return { name: s.name, km: sum };
+      return { id: s.id, name: s.name, km: sum };
     });
-  }, [students, records]);
 
-  /* ====== ログインバー ====== */
-  const LoginBar = () => (
-    <div className="flex items-center justify-end gap-3 mb-4 text-sm text-gray-600">
-      {user ? (
-        <>
-          <span>{user.email}</span>
+    const mine = raw.filter(d => d.id === meId);
+    const others = raw.filter(d => d.id !== meId);
+    // 残りは名前順にしておくと安定（お好みで変更可）
+    others.sort((a, b) => a.name.localeCompare(b.name, "ja"));
+    return [...mine, ...others];
+  }, [students, records, meId]);
+
+  /* ====== ヘッダー：2行構成 ====== */
+  const Header = () => (
+    <div className="mb-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold">🏃‍♀️ 部活ラン距離トラッカー</h1>
+      </div>
+      <div className="mt-2 flex items-center justify-end gap-3 text-sm text-gray-600">
+        {user ? (
+          <>
+            <span className="truncate max-w-[70%]">{user.email}</span>
+            <button
+              className="px-3 py-1 rounded bg-gray-200 hover:bg-gray-300"
+              onClick={() => supabase.auth.signOut()}
+            >
+              ログアウト
+            </button>
+          </>
+        ) : (
           <button
-            className="px-3 py-1 rounded bg-gray-200 hover:bg-gray-300"
-            onClick={() => supabase.auth.signOut()}
+            className="px-3 py-1 rounded bg-blue-600 text-white hover:bg-blue-700"
+            onClick={async () => {
+              const email = prompt("学校メールを入力してください（マジックリンクを送ります）");
+              if (!email) return;
+              const { error } = await supabase.auth.signInWithOtp({
+                email,
+                options: { emailRedirectTo: `${window.location.origin}/` },
+              });
+              if (error) alert(error.message);
+              else alert("メールのリンクを開いてログインを完了してください。");
+            }}
           >
-            ログアウト
+            ログイン（Magic Link）
           </button>
-        </>
-      ) : (
-        <button
-          className="px-3 py-1 rounded bg-blue-600 text-white hover:bg-blue-700"
-          onClick={async () => {
-            const email = prompt("学校メールを入力してください（マジックリンクを送ります）");
-            if (!email) return;
-            const { error } = await supabase.auth.signInWithOtp({ email });
-            if (error) alert(error.message);
-            else alert("メールのリンクを開いてログインを完了してください。");
-          }}
-        >
-          ログイン（Magic Link）
-        </button>
-      )}
+        )}
+      </div>
     </div>
   );
 
@@ -182,18 +202,9 @@ export default function App() {
   return (
     <div className="min-h-screen bg-gray-100 text-gray-800 p-6">
       <div className="max-w-4xl mx-auto bg-white shadow-lg rounded-2xl p-8">
-        {/* ヘッダー */}
-        <div className="flex items-center justify-between mb-4">
-          <h1 className="text-2xl font-bold">🏃‍♀️ 部活ラン距離トラッカー</h1>
-          <LoginBar />
-        </div>
+        <Header />
 
-        {/* 合計強調 */}
-        <div className="text-2xl font-bold text-center mb-6 text-blue-600">
-          全期間の合計：{totalAll.toFixed(1)} km
-        </div>
-
-        {/* 未参加：フォーム */}
+        {/* 未参加：フォーム（「全期間の合計」は出さない） */}
         {!clubId ? (
           <div className="space-y-4">
             <input
@@ -220,6 +231,11 @@ export default function App() {
           </div>
         ) : (
           <>
+            {/* 参加後のみ「全期間の合計」を強調表示 */}
+            <div className="text-2xl font-bold text-center mb-6 text-blue-600">
+              全期間の合計：{totalAll.toFixed(1)} km
+            </div>
+
             {/* コントロール */}
             <div className="grid md:grid-cols-3 gap-4 items-end mb-4">
               <div>
@@ -250,37 +266,38 @@ export default function App() {
               </div>
             </div>
 
-            {/* 生徒リスト */}
+            {/* 生徒カード：自分だけ表示 */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8">
-              {students.map((s) => {
-                const mine = s.id === meId;
-                const todayKm = records.find(r => r.student_id === s.id && r.d === date)?.km || 0;
-                const sum = records.filter(r => r.student_id === s.id).reduce((a, r) => a + Number(r.km || 0), 0);
+              {students
+                .filter(s => s.id === meId)
+                .map((s) => {
+                  const todayKm = records.find(r => r.student_id === s.id && r.d === date)?.km || 0;
+                  const sum = records.filter(r => r.student_id === s.id).reduce((a, r) => a + Number(r.km || 0), 0);
 
-                return (
-                  <div key={s.id} className={`border rounded-xl p-4 shadow ${mine ? "bg-blue-50" : "bg-white"}`}>
-                    <div className="flex justify-between items-center mb-2">
-                      <div className="font-semibold">{s.name} {mine && <span className="text-xs bg-blue-500 text-white px-2 py-1 rounded ml-2">自分</span>}</div>
-                      <div className="text-xs text-gray-500">合計 {sum.toFixed(1)} km / 今日 {Number(todayKm).toFixed(1)} km</div>
+                  return (
+                    <div key={s.id} className="border rounded-xl p-4 shadow bg-blue-50">
+                      <div className="flex justify-between items-center mb-2">
+                        <div className="font-semibold">{s.name}
+                          <span className="text-xs bg-blue-500 text-white px-2 py-1 rounded ml-2">自分</span>
+                        </div>
+                        <div className="text-xs text-gray-500">合計 {sum.toFixed(1)} km / 今日 {Number(todayKm).toFixed(1)} km</div>
+                      </div>
+                      <div className="flex items-center gap-2 justify-end">
+                        <button
+                          className="px-3 py-2 rounded bg-gray-200 hover:bg-gray-300"
+                          onClick={() => adjustKm(s.id, -step)}
+                        >−</button>
+                        <button
+                          className="px-3 py-2 rounded bg-blue-600 text-white hover:bg-blue-700"
+                          onClick={() => adjustKm(s.id, step)}
+                        >＋</button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 justify-end">
-                      <button
-                        className="px-3 py-2 rounded bg-gray-200 hover:bg-gray-300 disabled:opacity-50"
-                        disabled={!mine}
-                        onClick={() => adjustKm(s.id, -step)}
-                      >−</button>
-                      <button
-                        className="px-3 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-                        disabled={!mine}
-                        onClick={() => adjustKm(s.id, step)}
-                      >＋</button>
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
 
-            {/* 合計グラフ */}
+            {/* 合計グラフ（全員表示・自分を左端に） */}
             <div className="h-80">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={barData}>
