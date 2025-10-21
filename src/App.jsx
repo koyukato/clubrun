@@ -61,7 +61,7 @@ export default function App() {
     setRecords(data || []);
   }
 
-  /* ====== クラブ参加 ====== */
+  /* ====== クラブ参加（UPSERT） ====== */
   const joinClub = async () => {
     if (!user) { alert("まずログインしてください。"); return; }
     if (!clubCode.trim() || !meName.trim()) {
@@ -81,7 +81,7 @@ export default function App() {
       clubIdVal = created.data.id;
     }
 
-    // students に自分を UPSERT（club_id × user_id で一意）
+    // 自分の students 行を UPSERT（club_id × user_id で一意）
     const up = await supabase
       .from("students")
       .upsert({ club_id: clubIdVal, name: meName }, { onConflict: "club_id,user_id" })
@@ -113,7 +113,7 @@ export default function App() {
   /* ====== 距離調整（自分だけ） ====== */
   const adjustKm = async (studentId, delta) => {
     if (!clubId || !user) return;
-    if (studentId !== meId) return; // 念のためサーバ側RLSに加えてフロントでもガード
+    if (studentId !== meId) return; // 念のためフロントでもガード
 
     const existing = records.find(r => r.student_id === studentId && r.d === date);
     const next = Math.max(0, Number(((existing?.km || 0) + delta).toFixed(3)));
@@ -155,29 +155,45 @@ export default function App() {
 
     const mine = raw.filter(d => d.id === meId);
     const others = raw.filter(d => d.id !== meId);
-    // 残りは名前順にしておくと安定（お好みで変更可）
+    // 残りは名前順に（任意）
     others.sort((a, b) => a.name.localeCompare(b.name, "ja"));
     return [...mine, ...others];
   }, [students, records, meId]);
 
-  /* ====== ヘッダー：2行構成 ====== */
-  const Header = () => (
-    <div className="mb-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">🏃‍♀️ 部活ラン距離トラッカー</h1>
-      </div>
-      <div className="mt-2 flex items-center justify-end gap-3 text-sm text-gray-600">
-        {user ? (
-          <>
-            <span className="truncate max-w-[70%]">{user.email}</span>
+  /* ====== ログインUI（2行構成 & 匿名ログイン＋昇格） ====== */
+  const LoginBar = () => (
+    <div className="mt-2 flex flex-col gap-2 text-sm text-gray-600">
+      {user ? (
+        // ログイン済み（匿名も含む）
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate">{user.email || "（匿名ユーザー）"}</span>
+          <div className="flex items-center gap-2">
+            {/* 匿名ユーザーの時だけ「メール昇格」ボタンを表示 */}
+            {user?.is_anonymous && (
+              <button
+                className="px-3 py-1 rounded bg-amber-500 text-white hover:bg-amber-600"
+                onClick={async () => {
+                  const email = prompt("保護用のメールアドレスを入力してください（確認リンクを送ります）");
+                  if (!email) return;
+                  const { error } = await supabase.auth.updateUser({ email });
+                  if (error) { alert(error.message); return; }
+                  alert("確認メールを送りました。リンクを開くと、このゲストアカウントにメールが紐づきます。");
+                }}
+              >
+                メールを追加して保護
+              </button>
+            )}
             <button
               className="px-3 py-1 rounded bg-gray-200 hover:bg-gray-300"
               onClick={() => supabase.auth.signOut()}
             >
               ログアウト
             </button>
-          </>
-        ) : (
+          </div>
+        </div>
+      ) : (
+        // 未ログイン：Magic Link + 匿名ログイン
+        <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-2">
           <button
             className="px-3 py-1 rounded bg-blue-600 text-white hover:bg-blue-700"
             onClick={async () => {
@@ -193,8 +209,29 @@ export default function App() {
           >
             ログイン（Magic Link）
           </button>
-        )}
+
+          <button
+            className="px-3 py-1 rounded bg-gray-700 text-white hover:bg-gray-800"
+            onClick={async () => {
+              const { error } = await supabase.auth.signInAnonymously();
+              if (error) { alert(error.message); return; }
+              alert("ゲストとして開始しました。この端末で継続利用できます。");
+            }}
+          >
+            ゲストで始める
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  /* ====== ヘッダー（タイトル1行＋ログインバー1行） ====== */
+  const Header = () => (
+    <div className="mb-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold">🏃‍♀️ 部活ラン距離トラッカー</h1>
       </div>
+      <LoginBar />
     </div>
   );
 
@@ -204,7 +241,7 @@ export default function App() {
       <div className="max-w-4xl mx-auto bg-white shadow-lg rounded-2xl p-8">
         <Header />
 
-        {/* 未参加：フォーム（「全期間の合計」は出さない） */}
+        {/* 未参加：フォーム（この画面では全期間の合計は非表示） */}
         {!clubId ? (
           <div className="space-y-4">
             <input
@@ -277,10 +314,13 @@ export default function App() {
                   return (
                     <div key={s.id} className="border rounded-xl p-4 shadow bg-blue-50">
                       <div className="flex justify-between items-center mb-2">
-                        <div className="font-semibold">{s.name}
+                        <div className="font-semibold">
+                          {s.name}
                           <span className="text-xs bg-blue-500 text-white px-2 py-1 rounded ml-2">自分</span>
                         </div>
-                        <div className="text-xs text-gray-500">合計 {sum.toFixed(1)} km / 今日 {Number(todayKm).toFixed(1)} km</div>
+                        <div className="text-xs text-gray-500">
+                          合計 {sum.toFixed(1)} km / 今日 {Number(todayKm).toFixed(1)} km
+                        </div>
                       </div>
                       <div className="flex items-center gap-2 justify-end">
                         <button
