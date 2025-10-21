@@ -2,28 +2,24 @@ import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "./supabaseClient";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 
-/* ========= ユーティリティ ========= */
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
-/* ========= メインコンポーネント ========= */
 export default function App() {
   const [user, setUser] = useState(null);
 
-  // 参加情報（localStorage 保持）
-  const [clubCode, setClubCode] = useState(localStorage.getItem("clubrun/clubCode") || "");
-  const [clubId, setClubId] = useState(localStorage.getItem("clubrun/clubId") || "");
-  const [meName, setMeName] = useState(localStorage.getItem("clubrun/meName") || "");
-  const [meId, setMeId] = useState(localStorage.getItem("clubrun/meId") || "");
+  // ★ 初期表示は必ず「参加/作成フォーム」になるよう、localStorage 自動復帰はやめる
+  const [clubCode, setClubCode] = useState("");
+  const [clubId, setClubId] = useState("");
+  const [meName, setMeName] = useState("");
+  const [meId, setMeId] = useState("");
 
-  // データ
   const [students, setStudents] = useState([]);
   const [records, setRecords] = useState([]);
 
-  // UI
   const [date, setDate] = useState(todayStr());
   const [step, setStep] = useState(1);
 
-  /* ====== 認証監視 ====== */
+  /* ===== Auth ===== */
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null));
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => {
@@ -32,7 +28,7 @@ export default function App() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  /* ====== データ読み込み ====== */
+  /* ===== Load Data ===== */
   useEffect(() => {
     if (!clubId || !user) return;
     (async () => {
@@ -41,7 +37,6 @@ export default function App() {
     })();
   }, [clubId, user]);
 
-  /* ====== Supabase CRUD ====== */
   async function fetchStudents(cid) {
     const { data, error } = await supabase
       .from("students")
@@ -61,7 +56,7 @@ export default function App() {
     setRecords(data || []);
   }
 
-  /* ====== クラブ参加（UPSERT） ====== */
+  /* ===== Join club ===== */
   const joinClub = async () => {
     if (!user) { alert("まずログインしてください。"); return; }
     if (!clubCode.trim() || !meName.trim()) {
@@ -69,7 +64,7 @@ export default function App() {
       return;
     }
 
-    // クラブ取得 or 作成
+    // club を取得 or 作成
     let clubIdVal = "";
     const got = await supabase.from("clubs").select("id").eq("code", clubCode).maybeSingle();
     if (got.error && got.error.code !== "PGRST116") { alert(got.error.message); return; }
@@ -81,7 +76,7 @@ export default function App() {
       clubIdVal = created.data.id;
     }
 
-    // 自分の students 行を UPSERT（club_id × user_id で一意）
+    // 自分の students 行を UPSERT（club_id × user_id 一意）
     const up = await supabase
       .from("students")
       .upsert({ club_id: clubIdVal, name: meName }, { onConflict: "club_id,user_id" })
@@ -92,28 +87,45 @@ export default function App() {
 
     setClubId(clubIdVal);
     setMeId(up.data.id);
-    localStorage.setItem("clubrun/clubCode", clubCode);
-    localStorage.setItem("clubrun/clubId", clubIdVal);
-    localStorage.setItem("clubrun/meName", meName);
-    localStorage.setItem("clubrun/meId", up.data.id);
 
     await fetchStudents(clubIdVal);
     await fetchRecords(clubIdVal);
   };
 
-  /* ====== クラブ退出 ====== */
+  /* ===== Leave club (UIリセット) ===== */
   const leaveClub = () => {
-    setStudents([]); setRecords([]); setMeId(""); setClubId("");
-    localStorage.removeItem("clubrun/clubCode");
-    localStorage.removeItem("clubrun/clubId");
-    localStorage.removeItem("clubrun/meName");
-    localStorage.removeItem("clubrun/meId");
+    setStudents([]);
+    setRecords([]);
+    setMeId("");
+    setClubId("");
+    setClubCode("");
+    setMeName("");
   };
 
-  /* ====== 距離調整（自分だけ） ====== */
+  /* ===== Logout ===== */
+  const logout = async () => {
+    try {
+      if (user?.is_anonymous) {
+        // ★ 匿名ユーザーはサーバー signOut しない（セッション保持）
+        //    → 再度「ゲストで始める」を押しても同じ匿名アカウントのまま継続できる
+        leaveClub();
+        alert("ゲスト利用のため、端末にセッションを保持したままアプリを初期化しました。");
+        return;
+      }
+      // 通常ユーザーは完全サインアウト
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      leaveClub();
+    } catch (e) {
+      console.error(e);
+      alert(e.message || "ログアウトに失敗しました。");
+    }
+  };
+
+  /* ===== Adjust distance (self only) ===== */
   const adjustKm = async (studentId, delta) => {
     if (!clubId || !user) return;
-    if (studentId !== meId) return; // 念のためフロントでもガード
+    if (studentId !== meId) return;
 
     const existing = records.find(r => r.student_id === studentId && r.d === date);
     const next = Math.max(0, Number(((existing?.km || 0) + delta).toFixed(3)));
@@ -134,7 +146,7 @@ export default function App() {
     });
   };
 
-  /* ====== 集計 ====== */
+  /* ===== Aggregates ===== */
   const totalAll = useMemo(
     () => records.reduce((a, r) => a + Number(r.km || 0), 0),
     [records]
@@ -144,7 +156,7 @@ export default function App() {
     [records, date]
   );
 
-  /* ====== グラフ用データ：自分を左端に ====== */
+  /* ===== Chart data: me first ===== */
   const barData = useMemo(() => {
     const raw = students.map((s) => {
       const sum = records
@@ -152,23 +164,18 @@ export default function App() {
         .reduce((a, r) => a + Number(r.km || 0), 0);
       return { id: s.id, name: s.name, km: sum };
     });
-
     const mine = raw.filter(d => d.id === meId);
-    const others = raw.filter(d => d.id !== meId);
-    // 残りは名前順に（任意）
-    others.sort((a, b) => a.name.localeCompare(b.name, "ja"));
+    const others = raw.filter(d => d.id !== meId).sort((a, b) => a.name.localeCompare(b.name, "ja"));
     return [...mine, ...others];
   }, [students, records, meId]);
 
-  /* ====== ログインUI（2行構成 & 匿名ログイン＋昇格） ====== */
+  /* ===== Login bar (Magic Link + ゲスト + 昇格) ===== */
   const LoginBar = () => (
     <div className="mt-2 flex flex-col gap-2 text-sm text-gray-600">
       {user ? (
-        // ログイン済み（匿名も含む）
         <div className="flex items-center justify-between gap-2">
           <span className="truncate">{user.email || "（匿名ユーザー）"}</span>
           <div className="flex items-center gap-2">
-            {/* 匿名ユーザーの時だけ「メール昇格」ボタンを表示 */}
             {user?.is_anonymous && (
               <button
                 className="px-3 py-1 rounded bg-amber-500 text-white hover:bg-amber-600"
@@ -185,14 +192,13 @@ export default function App() {
             )}
             <button
               className="px-3 py-1 rounded bg-gray-200 hover:bg-gray-300"
-              onClick={() => supabase.auth.signOut()}
+              onClick={logout}
             >
               ログアウト
             </button>
           </div>
         </div>
       ) : (
-        // 未ログイン：Magic Link + 匿名ログイン
         <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-2">
           <button
             className="px-3 py-1 rounded bg-blue-600 text-white hover:bg-blue-700"
@@ -225,7 +231,6 @@ export default function App() {
     </div>
   );
 
-  /* ====== ヘッダー（タイトル1行＋ログインバー1行） ====== */
   const Header = () => (
     <div className="mb-4">
       <div className="flex items-center justify-between">
@@ -235,13 +240,12 @@ export default function App() {
     </div>
   );
 
-  /* ====== JSX ====== */
   return (
     <div className="min-h-screen bg-gray-100 text-gray-800 p-6">
       <div className="max-w-4xl mx-auto bg-white shadow-lg rounded-2xl p-8">
         <Header />
 
-        {/* 未参加：フォーム（この画面では全期間の合計は非表示） */}
+        {/* ★ 初期画面は必ずフォーム（clubId が空のとき） */}
         {!clubId ? (
           <div className="space-y-4">
             <input
@@ -268,12 +272,10 @@ export default function App() {
           </div>
         ) : (
           <>
-            {/* 参加後のみ「全期間の合計」を強調表示 */}
             <div className="text-2xl font-bold text-center mb-6 text-blue-600">
               全期間の合計：{totalAll.toFixed(1)} km
             </div>
 
-            {/* コントロール */}
             <div className="grid md:grid-cols-3 gap-4 items-end mb-4">
               <div>
                 <label className="block text-sm mb-1">対象日</label>
@@ -303,7 +305,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* 生徒カード：自分だけ表示 */}
+            {/* 自分だけ表示 */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8">
               {students
                 .filter(s => s.id === meId)
@@ -337,7 +339,7 @@ export default function App() {
                 })}
             </div>
 
-            {/* 合計グラフ（全員表示・自分を左端に） */}
+            {/* 全員の合計グラフ（自分が左） */}
             <div className="h-80">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={barData}>
