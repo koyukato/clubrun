@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+/* ベース色味と背景 */
+@layer base {
+  html { @apply text-gray-800; }
+  body { @apply bg-gradient-to-b from-gray-50 to-white; }
+}
+
+/* コンポーネントのプリセット */
+@layer components {
+  /* カード */
+  .card       { @apply bg-white/90 backdrop-blur border border-gray-200 rounded-2xl shadow-sm p-4; }
+  .card-lg    { @apply bg-white/90 backdrop-blur border border-gray-200 rounded-2xl shadow-sm p-6; }
+
+  /* ラベル＆入力 */
+  .label      { @apply text-sm text-gray-600; }
+  .field      { @apply w-full rounded-lg border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500/40; }
+
+  /* ボタン（自作クラスに対して @apply で“自作クラス名”は使わない） */
+  .btn        { @apply inline-flex items-center justify-center rounded-lg px-4 py-2 font-medium transition; }
+  .btn-primary{ @apply inline-flex items-center justify-center rounded-lg px-4 py-2 font-medium transition bg-blue-600 text-white hover:bg-blue-700 active:scale-[.98]; }
+  .btn-ghost  { @apply inline-flex items-center justify-center rounded-lg px-4 py-2 font-medium transition border border-gray-300 hover:bg-gray-50; }
+
+  /* バッジ・セクション・KPI */
+  .pill       { @apply text-xs bg-gray-200 text-gray-700 px-2 py-0.5 rounded-md; }
+  .section    { @apply max-w-6xl mx-auto p-4 md:p-6 space-y-6; }
+  .kpi        { @apply text-sm text-gray-600; }
+}
