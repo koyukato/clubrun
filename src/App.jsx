@@ -350,7 +350,10 @@ export default function App() {
                 <BarChart data={barData}>
                   <XAxis dataKey="name" />
                   <YAxis />
-                  <Tooltip />
+                  <Tooltip
+                    formatter={(value, name) => [`${value} km`, "距離"]}
+                    labelFormatter={(label) => `名前：${label}`}
+                  />
                   <Bar dataKey="km" fill="#3b82f6" />
                 </BarChart>
               </ResponsiveContainer>
