@@ -272,8 +272,13 @@ export default function App() {
           </div>
         ) : (
           <>
-            <div className="text-2xl font-bold text-center mb-6 text-blue-600">
-              全期間の合計：{totalAll.toFixed(1)} km
+            <div className="text-center mb-6">
+              <div className="text-2xl font-bold text-blue-600">
+                全期間の合計：{totalAll.toFixed(1)} km / 3000 km
+              </div>
+              <div className="text-lg text-gray-700 mt-1">
+                現在 {(totalAll / 3000 * 100).toFixed(1)}％ 達成
+              </div>
             </div>
 
             <div className="grid md:grid-cols-3 gap-4 items-end mb-4">
